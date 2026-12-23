@@ -115,6 +115,25 @@ out empty folders, and Mario Kart 7 resets a save whose empty `replay_` folder i
   **F3** cycles the internal resolution, **F11** toggles fullscreen.
 - When a game opens the system keyboard, you type with your real keyboard.
 
+### Motion (gyroscope and accelerometer)
+
+Games that read the 3DS motion sensors (the Kirby tilt sections, gondolas and water pots, for example) get them
+from a real IMU when `RECOMP_MOTION` is set. Without it the sensors report a console lying still, as before.
+
+| Variable | Meaning |
+|---|---|
+| `RECOMP_MOTION=auto` | First source that sends data, in this order: SDL, DSU, Steam Deck. Switches within ~1 s if it goes quiet |
+| `RECOMP_MOTION=sdl` | Gamepad sensors through SDL (DualSense, DualShock 4, Switch Pro, Joy-Cons); not visible under Steam Input |
+| `RECOMP_MOTION=dsu` | A DSU ("cemuhook") server: `RECOMP_DSU_HOST` (127.0.0.1), `RECOMP_DSU_PORT` (26760), `RECOMP_DSU_SLOT` (0-3 or `any`) |
+| `RECOMP_MOTION=deck` | The Steam Deck's own IMU, read from hidraw, so it works while Steam Input holds the controller |
+| `RECOMP_TILT_STICK=1` | The right stick tilts the console: roll `RECOMP_TILT_DEG` (90), pitch `RECOMP_TILT_PITCH_DEG` (45), rest angle `RECOMP_TILT_HOLD_DEG` (45), `RECOMP_TILT_INVERT_X` / `_Y` |
+| `RECOMP_MOTION_DEBUG=1` | Logs the reported motion every few seconds |
+
+The samples are converted to the 3DS frame and units (accelerometer 512/g at ~104 Hz, gyroscope 14.375 per dps at
+~101 Hz, clamped to the hardware range) so games integrate them as on the console. With Steam Input on, use a DSU
+server (evdevhook2, steam-controller-dsu), or map the gyro to the right stick in deflection mode together with
+`RECOMP_TILT_STICK=1` and `RECOMP_MOTION=off`.
+
 ## Features
 
 - **Upscaled rendering** on Metal or Vulkan: internal resolution up to 4x (chosen automatically from the window

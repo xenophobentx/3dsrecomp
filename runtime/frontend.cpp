@@ -46,6 +46,40 @@ static std::mutex wake_m;
 static std::condition_variable wake_cv;
 static bool wake_flag;
 static SDL_Gamepad *pad;
+// RECOMP_MOTION: the gamepad's gyroscope and accelerometer are the console's (kernel::hid_motion_*). SDL's gamepad
+// frame (x right, y up out of the pad, z towards the player; rad/s and m/s2, +1 g up at rest) to the 3DS's, as
+// Azahar maps it (src/input_common/sdl/sdl_impl.cpp): rotation (-x, y, -z), acceleration (x, -y, z).
+static Uint64 motion_last_ns;
+static void motion_pad() {
+    motion_last_ns = 0;
+    if (!kernel::hid_motion_wanted()) return;
+    // (Steam's virtual gamepad is 28DE:11FF on Linux)
+    if ((pad && (SDL_GetGamepadSteamHandle(pad) || (SDL_GetGamepadVendor(pad) == 0x28DE &&
+                                                    SDL_GetGamepadProduct(pad) == 0x11FF))) ||
+        getenv("SteamDeck") || getenv("SteamGameId"))
+        kernel::hid_motion_steam();
+    if (!pad || !kernel::hid_motion_sdl()) return;
+    const bool gyro = SDL_GamepadHasSensor(pad, SDL_SENSOR_GYRO), accel = SDL_GamepadHasSensor(pad, SDL_SENSOR_ACCEL);
+    if (gyro) SDL_SetGamepadSensorEnabled(pad, SDL_SENSOR_GYRO, true);
+    if (accel) SDL_SetGamepadSensorEnabled(pad, SDL_SENSOR_ACCEL, true);
+    LOG("frontend: gamepad \"%s\" (%04x:%04x): %s\n", SDL_GetGamepadName(pad) ? SDL_GetGamepadName(pad) : "?",
+        SDL_GetGamepadVendor(pad), SDL_GetGamepadProduct(pad),
+        gyro ? "its motion sensors are on" : "no motion sensors (Steam Input's virtual gamepad has none)");
+}
+static void motion_event(const SDL_GamepadSensorEvent &e) {
+    if (!pad || !kernel::hid_motion_sdl() || e.which != SDL_GetGamepadID(pad)) return;
+    if (e.sensor == SDL_SENSOR_ACCEL) {
+        const float g = SDL_STANDARD_GRAVITY;
+        kernel::hid_motion_accel(e.data[0] / g, -e.data[1] / g, e.data[2] / g);
+    } else if (e.sensor == SDL_SENSOR_GYRO) {
+        // (the sensor's own clock where the driver gives one, else when the event was made)
+        const Uint64 t = e.sensor_timestamp ? e.sensor_timestamp : e.timestamp;
+        const float k = 180 / 3.14159265f;
+        if (motion_last_ns && t > motion_last_ns)
+            kernel::hid_motion_gyro(-e.data[0] * k, e.data[1] * k, -e.data[2] * k, (float)((t - motion_last_ns) / 1e9));
+        motion_last_ns = t;
+    }
+}
 static int scale = 2;
 static u32 shot_frame = 0, shot_from = 0;  // RECOMP_SHOT every n frames, from RECOMP_SHOT_FROM
 static u64 frame_count = 0;
@@ -311,6 +345,7 @@ void frontend_init() {
         SDL_JoystickID *ids = SDL_GetGamepads(&n);
         if (n > 0) pad = SDL_OpenGamepad(ids[0]);
         SDL_free(ids);
+        motion_pad();
     }
     if (const char *s = getenv("RECOMP_SCALE")) scale = atoi(s);
     layout = std::clamp(g_settings.layout, 0, frontend_layout_count() - 1);
@@ -1791,13 +1826,18 @@ void frontend_run() {
                 if ((sc < SDL_SCANCODE_F1 && sc != SDL_SCANCODE_TAB) || (sc >= SDL_SCANCODE_KP_DIVIDE && sc <= SDL_SCANCODE_KP_PERIOD))
                     continue;  // a character (its text comes as SDL_EVENT_TEXT_INPUT), not a shortcut
             }
-            if (ev.type == SDL_EVENT_GAMEPAD_ADDED && !pad) pad = SDL_OpenGamepad(ev.gdevice.which);
+            if (ev.type == SDL_EVENT_GAMEPAD_SENSOR_UPDATE) motion_event(ev.gsensor);
+            if (ev.type == SDL_EVENT_GAMEPAD_ADDED && !pad) {
+                pad = SDL_OpenGamepad(ev.gdevice.which);
+                motion_pad();
+            }
             if (ev.type == SDL_EVENT_GAMEPAD_REMOVED && pad && SDL_GetGamepadID(pad) == ev.gdevice.which) {
                 SDL_CloseGamepad(pad);  // another one still connected takes over; else back to the touch controls
                 int n = 0;
                 SDL_JoystickID *ids = SDL_GetGamepads(&n);
                 pad = n > 0 ? SDL_OpenGamepad(ids[0]) : nullptr;
                 SDL_free(ids);
+                motion_pad();
                 if (!pad) touch::gamepad(false);
             }
             // Select + Start: the menu, for gamepads whose Home button the system keeps (iOS)

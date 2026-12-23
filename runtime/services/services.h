@@ -42,6 +42,15 @@ extern GxStats gx_stats;
 // hid
 // (host thread, lock not held) sx, sy: the second circle pad (the host's right stick), -0x7FF..0x7FF, up positive
 void hid_update(u32 buttons, s16 cx, s16 cy, bool touch, u16 tx, u16 ty, s16 sx, s16 sy);
+// motion (any thread): a gamepad's sensors, in the 3DS's frame (x left, y up out of the lower screen, z away from
+// the player): rotation in degrees/second over that long, acceleration in g. RECOMP_MOTION says whether an IMU is
+// wanted, and whether SDL's. hid_motion_steam: Steam Input is in use (its virtual gamepad has no sensors; hid.cpp
+// has the other sources).
+bool hid_motion_wanted();
+bool hid_motion_sdl();
+void hid_motion_steam();
+void hid_motion_gyro(float x, float y, float z, float seconds);
+void hid_motion_accel(float x, float y, float z);
 // ir (lock held): the Circle Pad Pro's state, sent to the game at the polling period it asked for
 void ir_poll(u32 buttons, s16 sx, s16 sy);
 // dsp
